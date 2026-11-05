@@ -603,9 +603,109 @@ namespace TKS_InsectsArentRaiders
         }
     }
 
-    // fights within the swarm's radius of its point
+    // Once an insect has swung at a pawn (an enemy, or a wild animal it lashed out at or that attacked it) it keeps
+    // fighting that pawn instead of picking something new, until the pawn is down, gone, out of reach, or has run off.
+    // Vanilla's JobGiver_ReactToCloseMeleeThreat (in the Insect think tree, above the duty) answers attacks with single
+    // swings; this keeps the fight going in between. An insect that can't get a swing in at all is the fight node's
+    // give-up case.
+    public class JobGiver_InsectSwarmKeepFighting : ThinkNode_JobGiver
+    {
+        // no swing at the pawn in this long and the fight is over
+        private const int KeepFightingTicks = 300;
+
+        // a pawn that got this far away has run off
+        private const float MaxDistance = 6f;
+
+        private static readonly IntRange ExpiryInterval = new IntRange(150, 210);
+
+        protected override Job TryGiveJob(Pawn pawn)
+        {
+            Pawn target = pawn.mindState.lastAttackedTarget.Pawn;
+            if (target == null || Find.TickManager.TicksGame - pawn.mindState.lastAttackTargetTick > KeepFightingTicks
+                || !target.Spawned || target.Map != pawn.Map || target.Dead || target.Downed
+                || !pawn.Position.InHorDistOf(target.Position, MaxDistance) || !pawn.CanReach(target, PathEndMode.Touch, Danger.Deadly))
+            {
+                return null;
+            }
+            Job job = JobMaker.MakeJob(JobDefOf.AttackMelee, target);
+            job.expiryInterval = ExpiryInterval.RandomInRange;
+            job.checkOverrideOnExpire = true;
+            job.expireRequiresEnemiesNearby = false;
+            return job;
+        }
+    }
+
+    // Fights within the swarm's radius of its point. An insect that gets no hits in on its target while close to it (queued
+    // behind other insects, or the target is behind an embrasure) gives up on that target for a while and runs off around
+    // the point, so the swarm keeps moving instead of lining up.
     public class JobGiver_InsectSwarmFight : JobGiver_AIFightEnemies
     {
+        // close enough to the target to count as waiting for it rather than on the way
+        private const float QueueRadius = 6f;
+
+        // no hit landed in this long (vanilla resets lastEngageTargetTick on every attack)
+        private const int PatienceTicks = 300;
+
+        private const float ScatterRadius = 8f;
+
+        private const int ScatterExpiryInterval = 250;
+
+        private static readonly IntRange IgnoreTicks = new IntRange(900, 1500);
+
+        // the target each insect gave up on and until when; not saved, after loading the insects just pick again
+        private static Dictionary<Pawn, GivenUpTarget> givenUp = new Dictionary<Pawn, GivenUpTarget>();
+
+        private class GivenUpTarget
+        {
+            public Thing target;
+
+            public int untilTick;
+        }
+
+        // re-checked more often than vanilla's 360-480, so the patience check runs
+        protected override IntRange ExpiryInterval_Melee => new IntRange(150, 210);
+
+        protected override Job TryGiveJob(Pawn pawn)
+        {
+            Thing target = pawn.mindState.enemyTarget;
+            int ticksGame = Find.TickManager.TicksGame;
+            bool gaveUp = false;
+            if (target != null && !target.Destroyed && target.Spawned && target.Map == pawn.Map
+                && pawn.Position.InHorDistOf(target.Position, QueueRadius) && ticksGame - pawn.mindState.lastEngageTargetTick > PatienceTicks)
+            {
+                givenUp.RemoveAll(kv => kv.Value.untilTick <= ticksGame || kv.Key.DestroyedOrNull());
+                givenUp[pawn] = new GivenUpTarget { target = target, untilTick = ticksGame + IgnoreTicks.RandomInRange };
+                pawn.mindState.enemyTarget = null;
+                gaveUp = true;
+            }
+            Job job = base.TryGiveJob(pawn);
+            if (job == null && gaveUp)
+            {
+                return ScatterJob(pawn);
+            }
+            return job;
+        }
+
+        private static Job ScatterJob(Pawn pawn)
+        {
+            LocalTargetInfo point = pawn.mindState.duty.focusSecond;
+            IntVec3 root = point.IsValid ? point.Cell : pawn.Position;
+            if (!CellFinder.TryFindRandomReachableCellNearPosition(pawn.Position, root, pawn.Map, ScatterRadius, TraverseParms.For(pawn), c => c.Standable(pawn.Map), null, out IntVec3 cell))
+            {
+                return null;
+            }
+            Job job = JobMaker.MakeJob(JobDefOf.Goto, cell);
+            job.locomotionUrgency = LocomotionUrgency.Jog;
+            job.expiryInterval = ScatterExpiryInterval;
+            job.checkOverrideOnExpire = true;
+            return job;
+        }
+
+        private static bool HasGivenUpOn(Pawn pawn, Thing target)
+        {
+            return givenUp.TryGetValue(pawn, out GivenUpTarget entry) && entry.target == target && Find.TickManager.TicksGame < entry.untilTick;
+        }
+
         protected override IntVec3 GetFlagPosition(Pawn pawn)
         {
             LocalTargetInfo point = pawn.mindState.duty.focusSecond;
@@ -618,10 +718,10 @@ namespace TKS_InsectsArentRaiders
         }
 
         // Only enemies the insect can get to: one seen through an embrasure or a gap in a wall would hold the insect in
-        // place instead of letting it follow the point.
+        // place instead of letting it follow the point. Also not one it just gave up on.
         protected override bool ExtraTargetValidator(Pawn pawn, Thing target)
         {
-            return base.ExtraTargetValidator(pawn, target) && pawn.CanReach(target, PathEndMode.Touch, Danger.Deadly);
+            return base.ExtraTargetValidator(pawn, target) && !HasGivenUpOn(pawn, target) && pawn.CanReach(target, PathEndMode.Touch, Danger.Deadly);
         }
     }
 
@@ -675,6 +775,91 @@ namespace TKS_InsectsArentRaiders
                 job.expireRequiresEnemiesNearby = false;
             }
             return job;
+        }
+    }
+
+    // Angry-bee lash-outs: now and then attacks something nearby that isn't an enemy (a tree, a wild animal, or a
+    // building nobody owns; enemy buildings are JobGiver_InsectSwarmAttackBuilding's) for a few swings. Vanilla melee
+    // only checks that the target can be touched, not the verb's targetParams, so AttackMelee works on trees, too.
+    public class JobGiver_InsectSwarmLashOut : ThinkNode_JobGiver
+    {
+        private float chance = 0.05f;
+
+        private float radius = 5.9f;
+
+        private IntRange attacks = new IntRange(2, 5);
+
+        // so an insect walking to a target it can't get to looks around again
+        private const int ExpiryInterval = 300;
+
+        private static List<Thing> tmpTargets = new List<Thing>();
+
+        public override ThinkNode DeepCopy(bool resolve = true)
+        {
+            JobGiver_InsectSwarmLashOut obj = (JobGiver_InsectSwarmLashOut)base.DeepCopy(resolve);
+            obj.chance = chance;
+            obj.radius = radius;
+            obj.attacks = attacks;
+            return obj;
+        }
+
+        protected override Job TryGiveJob(Pawn pawn)
+        {
+            if (!Rand.Chance(chance))
+            {
+                return null;
+            }
+            Map map = pawn.Map;
+            tmpTargets.Clear();
+            foreach (IntVec3 cell in GenRadial.RadialCellsAround(pawn.Position, radius, useCenter: false))
+            {
+                if (!cell.InBounds(map))
+                {
+                    continue;
+                }
+                foreach (Thing thing in cell.GetThingList(map))
+                {
+                    if (IsLashOutTarget(pawn, thing) && !tmpTargets.Contains(thing))
+                    {
+                        tmpTargets.Add(thing);
+                    }
+                }
+            }
+            // reachability only for the one picked, in random order until one can be reached
+            Thing target = tmpTargets.InRandomOrder().FirstOrDefault(t => pawn.CanReach(t, PathEndMode.Touch, Danger.Deadly));
+            tmpTargets.Clear();
+            if (target == null)
+            {
+                return null;
+            }
+            Job job = JobMaker.MakeJob(JobDefOf.AttackMelee, target);
+            job.maxNumMeleeAttacks = attacks.RandomInRange;
+            job.expiryInterval = ExpiryInterval;
+            job.checkOverrideOnExpire = true;
+            job.expireRequiresEnemiesNearby = false;
+            return job;
+        }
+
+        private static bool IsLashOutTarget(Pawn pawn, Thing thing)
+        {
+            if (thing == pawn || thing.Destroyed || !thing.def.useHitPoints || thing.IsBurning())
+            {
+                return false;
+            }
+            if (thing is Plant plant)
+            {
+                return plant.def.plant.IsTree;
+            }
+            if (thing is Pawn animal)
+            {
+                return animal.Faction == null && animal.RaceProps.Animal && !animal.RaceProps.Insect && !animal.Downed && !animal.Dead;
+            }
+            if (thing is Building building)
+            {
+                // not cocoons and the like, which would wake up and spawn more insects
+                return building.Faction == null && TrashUtility.ShouldTrashBuilding(building) && building.GetComp<CompPawnSpawnOnWakeup>() == null;
+            }
+            return false;
         }
     }
 

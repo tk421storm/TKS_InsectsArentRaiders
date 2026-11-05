@@ -87,13 +87,29 @@ can't reach the point, and unspawned or downed insects are skipped.
 
 Duty `TKS_InsectSwarm` (`Defs/DutyDefs/Duties_InsectSwarm.xml`), in order:
 
-1. `JobGiver_InsectSwarmFight`: vanilla's `JobGiver_AIFightEnemies`, leashed to the point: targets within 12 cells of the
-   point, found within 20 cells of the insect (kept to 25), line of sight needed, targets out of sight are dropped. Only
-   targets the insect can reach: one seen through an embrasure would otherwise hold it in place.
-2. `JobGiver_InsectSwarmAttackBuilding`: with a 15% chance each time the insect looks for something to do, attacks a random
-   building of an enemy within 3 cells (`TrashUtility.ShouldTrashBuilding` with `attackAllInert`, so walls and doors count).
-   The job expires after vanilla's trash interval even without enemies around, so insects pick at the walls they are stuck
-   behind instead of breaching them in a focused way.
+1. `JobGiver_InsectSwarmKeepFighting`: an insect that swung at a pawn in the last 300 ticks (vanilla records every melee
+   swing in `lastAttackedTarget`) keeps attacking it until the pawn is downed, dead, gone, unreachable or more than 6 cells
+   away. That covers enemies and wild animals alike, so an insect in a fight never disengages for a random pick. Vanilla's
+   `JobGiver_ReactToCloseMeleeThreat`, above the duty in the `Insect` think tree, still answers attacks; it gives single
+   swings, and this node keeps the fight going in between.
+2. `ThinkNode_Random` (vanilla): the next three are tried in a new random order each time, so the swarm doesn't deal with
+   every colonist before it touches a wall. With a colonist, an adjacent colony building and a lash-out target all available,
+   that comes to about 79% colonist, 17% building and 4% lash-out.
+   - `JobGiver_InsectSwarmFight`: vanilla's `JobGiver_AIFightEnemies`, leashed to the point: targets within 12 cells of the
+     point, found within 20 cells of the insect (kept to 25), line of sight needed, targets out of sight are dropped. Only
+     targets the insect can reach: one seen through an embrasure would otherwise hold it in place. An insect within 6 cells
+     of its target that hasn't hit it in 300 ticks (queued behind other insects, or the target is behind an embrasure)
+     gives up on that target for 900 to 1500 ticks (not saved) and, with no other target, jogs to a random cell within 8
+     cells of the point. Melee jobs are re-checked every 150 to 210 ticks (vanilla 360 to 480) so this check runs.
+   - `JobGiver_InsectSwarmAttackBuilding`: with a 35% chance, attacks a random building of an enemy within 3 cells
+     (`TrashUtility.ShouldTrashBuilding` with `attackAllInert`, so walls and doors count). The job expires after vanilla's
+     trash interval even without enemies around, so insects pick at the walls they are stuck behind instead of breaching
+     them in a focused way.
+   - `JobGiver_InsectSwarmLashOut`: angry bees. With a 10% chance, attacks something within 6 cells that isn't an enemy, for
+     2 to 5 swings: a tree, a wild animal (not an insect, not downed), or a building nobody owns that vanilla would trash
+     (not cocoons or other things that spawn pawns on waking). Vanilla melee only checks that the target can be touched,
+     not the verb's `targetParams`, so a plain `AttackMelee` works on trees. A wild animal that fights back is then fought
+     by node 1, and harm from it resets a hive swarm's quiet timer, but never starts a swarm.
 3. `JobGiver_GetFood`, so a long-lived swarm doesn't starve.
 4. `JobGiver_InsectSwarmFollow`: an insect more than 7 cells from the point jogs to its cell near the point (the job
    expires after 250 ticks so it looks for targets on the way). Vanilla's `JobGiver_GotoTravelDestination` can't be used
