@@ -81,8 +81,10 @@ cells of it. Its path ignores walls and doors (`PassAllDestroyableThings`), but 
 it can't walk into or a closed door.
 
 Every tick one insect, in turn, is checked: one that isn't moving and whose cell to go to is more than 7 cells from the
-point, or one it can't reach (behind a wall or embrasure), gets a new reachable cell within 7 cells of the point (12 if there
-is none). Unlike the shambler toil, insects stay in the lord when they pick a target or
+point, one it can't reach (behind a wall or embrasure), or one with no line of sight to the point, gets a new reachable cell
+within 7 cells of the point that can see it (12 if there is none; without one, any reachable cell, so a point behind a wall
+still gets followed). Without the line of sight check an insect could wait in the next room, out of sight of the enemies at
+the point, until its hive swarm gave up searching. Unlike the shambler toil, insects stay in the lord when they pick a target or
 can't reach the point, and unspawned or downed insects are skipped.
 
 Duty `TKS_InsectSwarm` (`Defs/DutyDefs/Duties_InsectSwarm.xml`), in order:

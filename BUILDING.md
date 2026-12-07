@@ -1,35 +1,25 @@
 # Building Insects Aren't Raiders
 
-## RimWorld 1.7 onwards (.NET 10)
+## Building
 
-Project: `InsectsArentRaiders.1.7.csproj`, solution: `InsectsArentRaiders.1.7.sln`.
+The game assemblies come from the `Krafs.Rimworld.Ref` NuGet package for every version, so each version builds
+whatever version the RimWorld install is on. Needs the .NET 10 SDK (`dotnet --list-sdks`).
+Harmony comes from the Workshop (2009463077), from its `<version>\Assemblies` folder.
 
-Requirements:
-- .NET 10 SDK (`dotnet --list-sdks` should list a `10.0.x` entry)
-- RimWorld on 1.7 in Steam: the project references `Assembly-CSharp.dll`, `UnityStubs.dll` and `Waylith.dll`
-  from the RimWorld folder two levels up (`..\..\`), which only exist on 1.7
-- Harmony from the Workshop (2009463077), referenced from its `1.7\Assemblies` folder
+| Game | Project | Command |
+|---|---|---|
+| 1.7 onwards (.NET 10) | `InsectsArentRaiders.1.7.csproj` | `dotnet build InsectsArentRaiders.1.7.csproj -c 1.7` |
+| 1.6 (.NET Framework 4.8) | `InsectsArentRaiders.csproj` | `dotnet build InsectsArentRaiders.csproj -c 1.6` |
 
-From this folder:
+Run from this folder. The DLL and pdb are written to `<version>\Assemblies\`, and each configuration defines
+`v1_x` (`v1_6`, `v1_7`...). Pass `-p:RimWorldRefVersion=...` to build against another package version.
+`..\BuildForTesting.ps1` builds all the mods at once.
 
-```
-dotnet build InsectsArentRaiders.1.7.sln -c 1.7
-```
+Visual Studio 2022 cannot build these projects (they need the .NET SDK and MSBuild 18); use the commands
+above or Visual Studio 2026.
 
-The DLL and pdb are written to `1.7\Assemblies\`. The `1.7` configuration defines `v1_7`.
-
-Visual Studio 2022 cannot open this project for building (the .NET 10 SDK needs MSBuild 18, which ships
-with Visual Studio 2026). Use the command above, or Visual Studio 2026 with the `1.7` configuration.
-
-## RimWorld 1.6 (.NET Framework 4.8)
-
-Project: `InsectsArentRaiders.csproj`, solution: `InsectsArentRaiders.sln`, configuration `1.6`.
-This needs the game on 1.6 (it references `..\..\RimWorldWin64_Data\Managed`) and builds with Visual Studio 2022
-or its MSBuild:
-
-```
-"C:\Program Files\Microsoft Visual Studio\2022\Community\MSBuild\Current\Bin\MSBuild.exe" InsectsArentRaiders.csproj -p:Configuration=1.6
-```
-
+To add a new game version: add it to `<Configurations>` in the right project, with a matching
+`<PropertyGroup Condition="'$(Configuration)' == '1.8'">` holding `v1_8` in `DefineConstants` and the
+`RimWorldRefVersion` to build against.
 
 Translations live in the root `Languages` folder, which the game loads for every version.

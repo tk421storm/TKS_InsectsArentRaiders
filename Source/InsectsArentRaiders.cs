@@ -380,15 +380,22 @@ namespace TKS_InsectsArentRaiders
             {
                 return;
             }
-            // a cell the insect can't get to (behind a wall or embrasure) would leave it standing still
+            // a cell the insect can't get to (behind a wall or embrasure) would leave it standing still, and so would one that
+            // can't see the point: the insect waits there, out of sight of the enemies at the point, until the search runs out
+            Map map = lord.Map;
+            IntVec3 point = Data.pos;
             LocalTargetInfo focus = pawn.mindState.duty.focus;
-            if (focus.IsValid && focus.Cell.InHorDistOf(Data.pos, FollowRadius) && pawn.CanReach(focus, PathEndMode.OnCell, Danger.Deadly))
+            if (focus.IsValid && focus.Cell.InHorDistOf(point, FollowRadius) && GenSight.LineOfSight(focus.Cell, point, map)
+                && pawn.CanReach(focus, PathEndMode.OnCell, Danger.Deadly))
             {
                 return;
             }
             TraverseParms traverseParms = TraverseParms.For(pawn);
-            if (CellFinder.TryFindRandomReachableCellNearPosition(pawn.Position, Data.pos, lord.Map, FollowRadius, traverseParms, c => c.Standable(lord.Map), null, out IntVec3 cell)
-                || CellFinder.TryFindRandomReachableCellNearPosition(pawn.Position, Data.pos, lord.Map, SwarmRadius, traverseParms, c => c.Standable(lord.Map), null, out cell))
+            // a cell that sees the point; with none (the point is behind a wall), any reachable cell near it as before
+            if (CellFinder.TryFindRandomReachableCellNearPosition(pawn.Position, point, map, FollowRadius, traverseParms, c => c.Standable(map) && GenSight.LineOfSight(c, point, map), null, out IntVec3 cell)
+                || CellFinder.TryFindRandomReachableCellNearPosition(pawn.Position, point, map, SwarmRadius, traverseParms, c => c.Standable(map) && GenSight.LineOfSight(c, point, map), null, out cell)
+                || CellFinder.TryFindRandomReachableCellNearPosition(pawn.Position, point, map, FollowRadius, traverseParms, c => c.Standable(map), null, out cell)
+                || CellFinder.TryFindRandomReachableCellNearPosition(pawn.Position, point, map, SwarmRadius, traverseParms, c => c.Standable(map), null, out cell))
             {
                 pawn.mindState.duty.focus = cell;
             }
